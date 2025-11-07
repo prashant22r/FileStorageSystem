@@ -16,9 +16,24 @@ const UserSchema = new Schema({
     password : {
         type:String,
         required : true
+    },
+
+
+    
+    isVerified : {
+        type : Boolean,
+        default : false
+    },
+    emailVerificationToken : {
+        type :String
+    },
+    emailVerificationExpires : {
+        type : Date
     }
 
-});
+},
+{timestamps: true}
+);
 
 const User = mongoose.model('User', UserSchema);
 export default User;

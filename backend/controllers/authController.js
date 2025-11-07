@@ -1,7 +1,9 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import User from '../models/User';
-import { loginSchema, signupSchema } from '../validators/authValidator';
+import User from '../models/User.js';
+import crypto from "crypto";
+import {sendVerificationEmail} from "../utils/sendVerificationEmail.js"
+import { loginSchema, signupSchema } from '../validators/authValidator.js';
 
 // route handler middleware
 const signupUser = async(req, res)=>{
@@ -23,7 +25,7 @@ const signupUser = async(req, res)=>{
         const existingUser = await User.findOne({$or : [{username}, {email}] });
         if (existingUser) {
             // Bad request
-            return res.send(400).json({message : "User already exists"});
+            return res.status(409).json({message : "User already exists"});
         }
 
         const salt = await bcrypt.genSalt(10);
@@ -32,16 +34,149 @@ const signupUser = async(req, res)=>{
         const newUser = await User.create({
             username,
             email,
-            password : hashPassword
+            password : hashPassword,
+            isVerified : false,
         });
+        if (!newUser) {
+            return res.status(500).json({ message: "User creation failed" });
+        }
 
-        const token = jwt.sign(
-            {id : newUser._id, username : newUser.username},
-            process.env.JWT_Secret,
-            {expiresIn : '1d'}
-        );
+        const token = crypto.randomBytes(32).toString("hex");
+        newUser.emailVerificationToken = token;
+        newUser.emailVerificationExpires = Date.now() + 60 * 60 * 1000;
+        await newUser.save();
+
+        const verifyUrl =  `${process.env.FRONTEND_URL}/verify-email?token=${token}&id=${newUser._id}`;
+        await sendVerificationEmail(newUser.email, verifyUrl);
+
+        return res.status(201).json({
+            message: "Signup successful. Please check your email to verify your account."
+        });
     }
     catch (error) {
+        console.error("signUp error : ",error);
+        // zod error
+        if (error.issues) {
+            return res.status(400).json({
+                message : "Invalid input", 
+                errors : error.issues
+            });
+        } 
 
+        return res.status(500).json({
+            message : "Internal server error",
+             error : error.message
+    
+        });
+    }
+};
+
+const loginUser = async(req,res)=>{
+    try {
+        // validation for zod
+        const parsedData = loginSchema.parse(req.body);
+        const {identifier, password} = parsedData;
+
+
+        // checking wheather identifier is email or username
+        const query = identifier.includes("@") 
+            ? {email : identifier}
+            : {username : identifier};
+        
+        const user = await User.findOne(query);
+
+        if (!user) {
+            return res.status(401).json({
+                message : "Invalid Credentials"
+            });
+        }
+
+        
+        const isMatch = await bcrypt.compare(password, user.password);
+        if (!isMatch) {
+            return res.status(401).json({
+                message : "Invalid Credentials"
+            });
+        };
+
+        if (!user.isVerified) {
+            return res.status(403).json({ message: "Please verify your email before logging in." });
+        }
+
+        const token = jwt.sign(
+            {id :user._id, username : user.username},
+            process.env.JWT_SECRET,
+            {expiresIn : '1d'}
+        );
+
+        return res.status(200).json({
+            message : "Login successful",
+            token,
+            user : {
+                id :user._id,
+                username :user.username,
+                email : user.email 
+            }
+        });
+    }
+    catch (error) {
+        console.error("Login Error : ", error);
+        // zod error
+        if (error.issues) {
+            const zodError = error.issues;
+            return res.status(400).json({
+                message : "Invalid input",
+                errors : zodError
+            })
+        };
+
+        return res.status(500).json({
+            message : "server error .Please try again",
+            errors : error.message
+        });
+    }
+};
+
+const verifyEmail = async(req, res) => {
+    try {
+        const {token, id} = req.query;
+
+        if (!token || !id) {
+            return res.status(400).json({
+                message : "Invalid verification link"
+            });
+        }
+
+        const user = await User.findById(id);
+        if (!user) {
+            return res.status(404).json({
+                message : "User not found"
+            });
+        }
+
+        if (user.emailVerificationToken !== token || user.emailVerificationExpires < Date.now()) {
+            return res.status(400).json({
+                message : "Verification link is invalid or expired"
+            });
+        }
+
+        user.isVerified = true;
+        user.emailVerificationToken = undefined;
+        user.emailVerificationExpires = undefined;
+
+        await user.save();
+
+        return res.status(200).json({
+            message : "Email verified successfully! Log in"
+        });
+    }
+    catch(error){
+        console.error("Email Verification Error:", error);
+        return res.status(500).json({
+            message: "Server error during email verification",
+            error: error.message,
+        });
     }
 }
+
+export { verifyEmail,signupUser, loginUser };
