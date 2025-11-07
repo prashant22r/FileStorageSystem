@@ -2,9 +2,10 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import crypto from "crypto";
-import {sendVerificationEmail} from "../utils/sendVerificationEmail.js"
+import {sendVerificationEmail} from "../utils/sendVerificationEmail.js";
+import { sendResetPasswordEmail } from '../utils/sendResetPasswordEmail.js';
 import { loginSchema, signupSchema } from '../validators/authValidator.js';
-
+import { resetPasswordSchema, forgotPasswordSchema } from '../validators/passwordValidator.js';
 // route handler middleware
 const signupUser = async(req, res)=>{
     try {
@@ -36,7 +37,9 @@ const signupUser = async(req, res)=>{
             email,
             password : hashPassword,
             isVerified : false,
+            deleteAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
         });
+        
         if (!newUser) {
             return res.status(500).json({ message: "User creation failed" });
         }
@@ -179,4 +182,88 @@ const verifyEmail = async(req, res) => {
     }
 }
 
-export { verifyEmail,signupUser, loginUser };
+const forgotPassword = async (req, res)=>{
+    try {
+        const parsed = forgotPasswordSchema.parse(req.body);
+        const {email} = parsed;
+
+        const user = await User.findOne({email});
+        if(!user) {
+            return res.status(404).json({
+                message : " No account found with this email."
+            });
+        }
+
+        // generateToken
+        const resetToken = crypto.randomBytes(32).toString("hex");
+        user.resetPasswordToken = resetToken;
+        user.resetPasswordExpires = Date.now() + 60 * 60 * 1000;
+        await user.save();
+
+        const resetUrl = `${process.env.FRONTEND_URL}/reset-password?token=${resetToken}&id=${user._id}`;
+        await sendResetPasswordEmail(user.email, resetUrl);
+
+        return res.status(200).json({
+            message : "Password reset email sent successfully"
+        });
+    }
+    catch (error) {
+        console.error("Forgot Password error : ", error);
+        if (error.issues) {
+            const zodError = error.issues;
+            return res.status(400).json({
+                message : "Invalid input",
+                errors : zodError
+            })
+        };
+        return res.status(500).json({
+            message : "Internal server error"
+        });
+    }
+};
+
+const resetPassword = async(req, res)=>{
+    try {
+        const parsed = resetPasswordSchema.parse(req.body);
+        const {token, id, newPassword} = parsed;
+
+        const user = await User.findById(id);
+        if (!user ||
+            user.resetPasswordToken !== token ||
+            user.resetPasswordExpires < Date.now()
+        ) {
+            return res.status(400).json({
+                message : "Invalid or expired reset link"
+            });
+        }
+
+        const salt = await bcrypt.genSalt(10);
+        const hashedPassword = await bcrypt.hash(newPassword, salt);
+
+        user.password = hashedPassword;
+        user.resetPasswordExpires = undefined;
+        user.resetPasswordToken = undefined;
+
+        await user.save();
+
+        return res.status(200).json({
+            message : "Password reset successful . You can now log in"
+        });
+
+    }
+    catch(error) {
+        console.error("Reset Password Error: ", error);
+        if (error.issues) {
+            const zodError = error.issues;
+            return res.status(400).json({
+                message : "Invalid input",
+                errors : zodError
+            })
+        };
+        return res.status(500).json({
+            message : "Internal Server error"
+        });
+    }
+};
+
+export {resetPassword,forgotPassword, verifyEmail,signupUser, loginUser };

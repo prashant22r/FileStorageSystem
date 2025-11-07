@@ -29,7 +29,16 @@ const UserSchema = new Schema({
     },
     emailVerificationExpires : {
         type : Date
-    }
+    },
+
+    resetPasswordToken : {
+        type :String
+    },
+    resetPasswordExpires : {
+        type : Date
+    },
+
+    deleteAt: { type: Date, index: { expires: 0 } },
 
 },
 {timestamps: true}
