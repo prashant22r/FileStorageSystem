@@ -6,6 +6,7 @@ import {sendVerificationEmail} from "../utils/sendVerificationEmail.js";
 import { sendResetPasswordEmail } from '../utils/sendResetPasswordEmail.js';
 import { loginSchema, signupSchema } from '../validators/authValidator.js';
 import { resetPasswordSchema, forgotPasswordSchema } from '../validators/passwordValidator.js';
+
 // route handler middleware
 const signupUser = async(req, res)=>{
     try {
@@ -36,6 +37,7 @@ const signupUser = async(req, res)=>{
             username,
             email,
             password : hashPassword,
+            authProvider : "local",
             isVerified : false,
             deleteAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
         });
@@ -94,6 +96,14 @@ const loginUser = async(req,res)=>{
             });
         }
 
+        if (!user.password && user.authProvider === "google") {
+            return res.status(400).json({
+                message: "This account is linked with Google. Please login using Google OAuth."
+            });
+        }
+
+        
+
         
         const isMatch = await bcrypt.compare(password, user.password);
         if (!isMatch) {
@@ -118,7 +128,9 @@ const loginUser = async(req,res)=>{
             user : {
                 id :user._id,
                 username :user.username,
-                email : user.email 
+                email : user.email,
+                displayName : user.displayName,
+                photo : user.photo
             }
         });
     }
@@ -166,6 +178,8 @@ const verifyEmail = async(req, res) => {
         user.isVerified = true;
         user.emailVerificationToken = undefined;
         user.emailVerificationExpires = undefined;
+        user.deleteAt = undefined;
+        // why - to prevent accidental deletion of verified users
 
         await user.save();
 
@@ -191,6 +205,12 @@ const forgotPassword = async (req, res)=>{
         if(!user) {
             return res.status(404).json({
                 message : " No account found with this email."
+            });
+        }
+
+        if (user.authProvider === "google" && !user.password) {
+            return res.status(400).json({
+                message : "This account is linked with Google. Please use Google OAuth to log in."
             });
         }
 
@@ -236,6 +256,13 @@ const resetPassword = async(req, res)=>{
                 message : "Invalid or expired reset link"
             });
         }
+
+        if (user.authProvider === "google" && !user.password) {
+            return res.status(400).json({
+                message: "Password reset is not available for Google accounts."
+            });
+        }
+
 
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);

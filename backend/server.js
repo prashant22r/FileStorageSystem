@@ -1,11 +1,16 @@
 import express from "express";
-import dotenv from "dotenv";
+import "dotenv/config";   
 import ConnectDB from "./config/db.js"
 import authRoutes from "./routes/authRoutes.js";
 import cors from "cors";
 
-dotenv.config();
+
 ConnectDB();
+
+import configurePassport from "./config/passport.js";
+import passport from "passport";
+
+configurePassport();
 
 const PORT = process.env.PORT || 5000;
 
@@ -17,7 +22,12 @@ middlewares
 2. express.json() parsing incoming json
 3. routes
 */
-app.use(cors());
+app.use(cors({
+    origin : process.env.FRONTEND_URL,
+    credentials : true,
+}));
+
+app.use(passport.initialize());
 app.use(express.json());
 app.use("/api/auth", authRoutes);
 
